@@ -129,6 +129,29 @@ export function buildStateSqlCondition(
   return { sql, bindings };
 }
 
+function trailingExplicitState(locationText: string, startIndex: number): UsStateInfo | null {
+  const rest = locationText.slice(startIndex);
+
+  const delimited = rest.match(/^\s*(?:,\s*|\(\s*)([A-Za-z]+(?:\s+[A-Za-z]+){0,2})/);
+  if (delimited && delimited[1]) {
+    const words = delimited[1].trim().split(/\s+/);
+    for (let len = words.length; len >= 1; len--) {
+      const candidate = words.slice(0, len).join(" ");
+      // After a comma/paren, allow 2-letter codes or 4+-letter full state names
+      if (len === 1 && candidate.length !== 2 && candidate.length < 4) continue;
+      const resolved = getUsState(candidate);
+      if (resolved) return resolved;
+    }
+  }
+
+  const bareCode = rest.match(/^\s+([A-Z]{2})(?:[^A-Za-z]|$)/);
+  if (bareCode?.[1]) {
+    return getUsState(bareCode[1]);
+  }
+
+  return null;
+}
+
 /**
  * Checks in-memory if a given location string matches a specified state.
  */
@@ -145,11 +168,19 @@ export function matchesUsState(locationText: string | null | undefined, stateCod
   const regex = new RegExp(`(?:,\\s*|\\s+|\\()${code}(?:\\s+|,|\\)|/|$)`, "i");
   if (regex.test(locationText)) return true;
 
-  // Check major cities if state resolved
+  // Check major cities if state resolved, ignoring occurrences qualified with another state
   if (state && state.majorCities) {
     for (const city of state.majorCities) {
-      if (lower.includes(city.toLowerCase())) {
-        return true;
+      const cityLower = city.toLowerCase();
+      let from = 0;
+      while (from <= lower.length - cityLower.length) {
+        const idx = lower.indexOf(cityLower, from);
+        if (idx === -1) break;
+        const qualified = trailingExplicitState(locationText, idx + cityLower.length);
+        if (!qualified || qualified.code === state.code) {
+          return true;
+        }
+        from = idx + cityLower.length;
       }
     }
   }
